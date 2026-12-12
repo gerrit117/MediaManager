@@ -45,3 +45,33 @@ def catalogued_directories(root: Path, files: list[str]) -> set[Path]:
         if len(parts) > 1:
             result.add(root / parts[0])
     return result
+
+
+def catalogued_roots(root: Path, records) -> set[Path]:
+    """Recover explicitly catalogued roots, never guess a folder from a title.
+
+    Source filenames can become stale after another importer replaces files.
+    The catalogue suffix identifies the original directory independently of
+    the filename's continued existence. Stay within the configured library.
+    """
+    root = root.resolve()
+    result = set()
+    for record in records:
+        suffix = record.file_path_suffix
+        if not suffix.startswith('CATALOGUED-'):
+            continue
+        for name in record.source_files or []:
+            source = Path(name)
+            if not source.is_absolute():
+                continue
+            source = source.resolve()
+            if not source.is_relative_to(root):
+                continue
+            for parent in source.parents:
+                if parent == root or not parent.is_relative_to(root):
+                    break
+                if catalogue_suffix(parent) == suffix:
+                    if parent.is_dir():
+                        result.add(parent)
+                    break
+    return result

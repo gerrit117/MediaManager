@@ -2,7 +2,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
-from media_manager.library import video_files,episode_numbers
+from media_manager.library import video_files,episode_numbers,catalogued_roots
 
 def describe(season,present,today=None,pending=(),attention=(),requested=()):
     today=today or datetime.now(ZoneInfo('Europe/Berlin')).date()
@@ -18,8 +18,20 @@ def describe(season,present,today=None,pending=(),attention=(),requested=()):
     return {'episodes':result,'downloaded':complete,'state':state,'available_count':counts['available'],'missing_count':counts['missing'],'upcoming_count':counts['upcoming'],'unknown_count':counts['unknown'],'total_count':len(result)}
 
 
-def season_presence(service,show,season):
+def catalogued_show_files(service, show, records=None):
+    if records is None:
+        records = [row for season in show.seasons
+                   for row in service.tv_repository.get_season_files_by_season_id(season.id)]
+    library_root = service.get_root_show_directory(show).parent
+    return [path for root in catalogued_roots(library_root, records)
+            for path in video_files(root)]
+
+
+def season_presence(service,show,season,*,catalogued_files=None):
     files=video_files(service.get_root_season_directory(show,season.number))
+    # The catalogue is a link to a directory, not a frozen inventory. Other
+    # importers can add/replace files or create a new season under that root.
+    files.extend(catalogued_show_files(service,show) if catalogued_files is None else catalogued_files)
     for row in service.tv_repository.get_season_files_by_season_id(season.id):
         files.extend(p for p in (row.source_files or []) if Path(p).is_file())
     return episode_numbers(files,season.number)
@@ -36,8 +48,9 @@ def public_show(service,show):
     aliases[show.metadata_provider]=str(show.external_id)
     requested=set(db.scalars(select(EpisodeRequest.episode_id).join(Episode,EpisodeRequest.episode_id==Episode.id).join(Season,Episode.season_id==Season.id).where(Season.show_id==show.id)).all())
     seasons=[]
+    catalogued_files=catalogued_show_files(service,show)
     for season in sorted(show.seasons,key=lambda s:s.number):
-        present=season_presence(service,show,season);pending=set();attention=set()
+        present=season_presence(service,show,season,catalogued_files=catalogued_files);pending=set();attention=set()
         for record,torrent in db.execute(select(SeasonFile,Torrent).join(Torrent,SeasonFile.torrent_id==Torrent.id).where(SeasonFile.season_id==season.id,Torrent.imported==False)):
             coverage=set(record.episode_numbers or episode_numbers([torrent.title],season.number) or [e.number for e in season.episodes])
             (attention if torrent.status.name in ['error','unknown'] else pending).update(coverage)
